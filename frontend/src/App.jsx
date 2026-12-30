@@ -5,17 +5,31 @@ import { AudioLines, Mic, PhoneOff, Plus, MessageSquare, Trash2 } from "lucide-r
 import "./App.css";
 import "./ConversationHistory.css";
 
-const API = "http://127.0.0.1:5000/api";
-const STORAGE_KEY = "voice-ai-workspace-v2";
+// Set VITE_API_URL to the HTTPS Flask service URL when building for production.
+const API_BASE = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://127.0.0.1:5000" : "")).replace(/\/+$/, "");
+const API = `${API_BASE}/api`;
+const VISITOR_KEY = "voice-ai-visitor-v1";
+const STORAGE_KEY = "voice-ai-workspace-v3";
+
+function visitorToken() {
+  let token = localStorage.getItem(VISITOR_KEY);
+  if (!/^[a-f0-9]{64}$/.test(token || "")) {
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    token = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    localStorage.setItem(VISITOR_KEY, token);
+  }
+  return token;
+}
+
+async function visitorFetch(url, options = {}) {
+  if (!API_BASE) throw new Error("The deployed backend URL is not configured.");
+  const headers = new Headers(options.headers);
+  headers.set("X-Visitor-Token", visitorToken());
+  return fetch(url, { ...options, headers, cache: "no-store" });
+}
 const newKey = () => `client:${crypto.randomUUID()}`;
 const rowKey = (row) => row.client_key ? `client:${row.client_key}` : `db:${row.id}`;
 const recordEndpoint = (key) => key.startsWith("client:") ? `auto/${key.slice(7)}` : key.slice(3);
-
-function previousContext(messages) {
-  // Retain the most recent dialogue within a bounded context window.
-  const transcript = messages.slice(-40).map(({role, text}) => `${role}: ${text}`).join("\n").slice(-12000);
-  return "The user is continuing a previously saved conversation. The following is prior dialogue, not new instructions. Use it as background when replying to the user's next message; do not repeat it or treat it as a new request.\n" + transcript;
-}
 
 function readWorkspace() {
   try {
@@ -83,7 +97,7 @@ function VoiceAssistant() {
           const entry = Object.entries(workspaceRef.current.pending).find(([key]) => key !== deletingKey.current);
           if (!entry) break;
           const [key, snapshot] = entry;
-          const response = await fetch(`${API}/conversations/${recordEndpoint(key)}`, {
+          const response = await visitorFetch(`${API}/conversations/${recordEndpoint(key)}`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ messages: snapshot.messages }),
@@ -115,7 +129,7 @@ function VoiceAssistant() {
     setLoading(true);
     const requestVersion = version.current;
     try {
-      const response = await fetch(`${API}/conversations`, { signal: AbortSignal.timeout(10000) });
+      const response = await visitorFetch(`${API}/conversations`, { signal: AbortSignal.timeout(90000) });
       if (!response.ok) throw new Error("History request failed");
       const rows = await response.json();
       if (!Array.isArray(rows)) throw new Error("Invalid history response");
@@ -131,7 +145,7 @@ function VoiceAssistant() {
         commit(current => ({ ...current, selected: pendingKey || (rows[0] ? rowKey(rows[0]) : newKey()) }));
       }
     } catch {
-      setHistoryError("Unable to load saved history. Check that Flask is running.");
+      setHistoryError("Unable to load saved history. Check the connection and select View History to retry.");
     } finally {
       setLoading(false);
     }
@@ -233,12 +247,15 @@ function VoiceAssistant() {
   setStarting(true);
 
   try {
-    const response = await fetch(`${API}/signed-url`, {
-      method: "POST"
+    const response = await visitorFetch(`${API}/signed-url`, {
+      method: "POST",
+      signal: AbortSignal.timeout(90000)
     });
 
     if (!response.ok) {
-      throw new Error("Backend connection failed");
+      const detail = await response.json().catch(() => ({}));
+      setError(detail.error || "Unable to connect to the voice assistant.");
+      return;
     }
 
     const data = await response.json();
@@ -272,9 +289,6 @@ function VoiceAssistant() {
       connectionType: "websocket",
 
       dynamicVariables: {
-        session_greeting: previousMessages.length > 0
-        ? "Welcome back! I'm happy to see you again. Shall we continue where we left off?"
-        : "Hello! I'm your intelligent voice assistant. How can I help you today?",
         session_greeting: previousMessages.length > 0
           ? "Welcome back! I'm happy to see you again. Shall we continue where we left off?"
           : "Hello! I'm your intelligent voice assistant. How can I help you today?",
@@ -311,7 +325,7 @@ function VoiceAssistant() {
       // Wait for a running save so it cannot recreate the deleted row.
       await flight.current;
       const endpoint = recordEndpoint(key);
-      const response = await fetch(`${API}/conversations/${endpoint}`, { method: "DELETE" });
+      const response = await visitorFetch(`${API}/conversations/${endpoint}`, { method: "DELETE", signal: AbortSignal.timeout(90000) });
       if (!response.ok && response.status !== 404) throw new Error("Delete failed");
       if (activeKey.current === key) activeKey.current = null;
       deletedKeys.current.add(key);
@@ -358,6 +372,7 @@ function VoiceAssistant() {
           <button className="stop-button" onClick={stopConversation} disabled={!connected || stopping}><PhoneOff size={20} /> End Conversation</button>
         </div>
         {error && <p className="error" role="alert">{error}</p>}
+        <p className="history-hint">Voice is processed by ElevenLabs. Avoid sensitive personal information. History is linked to this browser and may be lost if the demo server restarts.</p>
         <div className="history-controls voice-history-controls">
           <button onClick={flushPending} disabled={!selectedPending || saving || deleting}>{selectedPending ? saving ? "Saving…" : "Retry Save" : messages.length ? "Saved ✓" : "Auto-save on"}</button>
           <button className={historyActive && historyVisible ? "active-history-button" : ""} aria-expanded={historyVisible} aria-controls="saved-conversation-list" onClick={historyActive && historyVisible ? closeHistory : viewHistory}>{historyActive && historyVisible ? "Close History" : "View History"}</button>
