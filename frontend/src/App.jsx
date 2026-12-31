@@ -372,7 +372,6 @@ function VoiceAssistant() {
           <button className="stop-button" onClick={stopConversation} disabled={!connected || stopping}><PhoneOff size={20} /> End Conversation</button>
         </div>
         {error && <p className="error" role="alert">{error}</p>}
-        <p className="history-hint">Voice is processed by ElevenLabs. Avoid sensitive personal information. History is linked to this browser and may be lost if the demo server restarts.</p>
         <div className="history-controls voice-history-controls">
           <button onClick={flushPending} disabled={!selectedPending || saving || deleting}>{selectedPending ? saving ? "Saving…" : "Retry Save" : messages.length ? "Saved ✓" : "Auto-save on"}</button>
           <button className={historyActive && historyVisible ? "active-history-button" : ""} aria-expanded={historyVisible} aria-controls="saved-conversation-list" onClick={historyActive && historyVisible ? closeHistory : viewHistory}>{historyActive && historyVisible ? "Close History" : "View History"}</button>
