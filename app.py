@@ -104,31 +104,6 @@ def home():
 
 
 def reserve_demo_request():
-    """Atomically reserve a signed-URL request before contacting ElevenLabs."""
-    now = datetime.now(timezone.utc)
-    day = now.strftime("%Y-%m-%d")
-    month = now.strftime("%Y-%m")
-    with sqlite3.connect(DB_PATH, timeout=15) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        # Remove records from past months to keep the demo database small.
-        conn.execute("DELETE FROM demo_requests WHERE requested_at < ?", (month,))
-        monthly = conn.execute("SELECT COUNT(*) FROM demo_requests").fetchone()[0]
-        daily = conn.execute(
-            "SELECT COUNT(*) FROM demo_requests WHERE requested_at LIKE ?", (day + "%",)
-        ).fetchone()[0]
-        personal = conn.execute(
-            "SELECT COUNT(*) FROM demo_requests WHERE owner_id = ? AND requested_at LIKE ?",
-            (g.owner_id, day + "%")
-        ).fetchone()[0]
-        if monthly >= MONTHLY_LIMIT:
-            return "The shared monthly demo limit has been reached."
-        if daily >= DAILY_LIMIT:
-            return "Today's shared demo limit has been reached. Please return tomorrow."
-        if personal >= VISITOR_DAILY_LIMIT:
-            return "This browser's daily demo limit has been reached. Please return tomorrow."
-        # Failed requests also count, preventing unlimited retries against the provider.
-        conn.execute("INSERT INTO demo_requests(owner_id, requested_at) VALUES (?, ?)",
-                     (g.owner_id, now.isoformat()))
     return None
 
 
